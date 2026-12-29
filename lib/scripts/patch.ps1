@@ -111,7 +111,7 @@ $MouseCursorPatch = "lib/scripts/mouse_cursor.patch"
 $GeetestIOSPatch = "lib/scripts/geetest_ios.patch"
 
 $DoubleTapGesturePatch = "lib/scripts/double_tap_gesture.patch"
-
+$SmoothScrollWindowsPatch = "lib/scripts/smooth_scroll_windows.patch"
 if ($platform.ToLower() -eq "ios") {
     git apply $BottomSheetIOSPiliPlusPatch
     if ($LASTEXITCODE -eq 0) {
@@ -159,7 +159,8 @@ switch ($platform.ToLower()) {
     }
     "macos" {
     }
-    "windows" {
+        "windows" {
+        $patches += $SmoothScrollWindowsPatch
     }
     default {}
 }
