@@ -1,5 +1,6 @@
 import 'dart:io' show Platform;
 
+import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart';
 
@@ -20,7 +21,27 @@ class CustomScrollBehavior extends MaterialScrollBehavior {
     BuildContext context,
     Widget child,
     ScrollableDetails details,
-  ) => child;
+  ) {
+    if (!PlatformUtils.isDesktop) {
+      return child;
+    }
+    switch (axisDirectionToAxis(details.direction)) {
+      case Axis.horizontal:
+        return child;
+      case Axis.vertical:
+        final controller = details.controller;
+        if (controller == null ||
+            controller.debugLabel == 'outer' ||
+            controller.positions.length > 1) {
+          return child;
+        }
+        return Scrollbar(
+          controller: controller,
+          interactive: true,
+          child: child,
+        );
+    }
+  }
 
   @override
   Widget buildOverscrollIndicator(
