@@ -1,0 +1,126 @@
+diff --git a/packages/flutter/lib/src/widgets/scrollable.dart b/packages/flutter/lib/src/widgets/scrollable.dart
+index 5cc76e2..e67261b 100644
+--- a/packages/flutter/lib/src/widgets/scrollable.dart
++++ b/packages/flutter/lib/src/widgets/scrollable.dart
+@@ -739,6 +739,8 @@ class ScrollableState extends State<Scrollable>
+   @protected
+   @override
+   void dispose() {
++    _smoothScrollTicker?.dispose();
++    _smoothScrollTicker = null;
+     if (widget.controller != null) {
+       widget.controller!.detach(position);
+     } else {
+@@ -867,6 +869,7 @@ class ScrollableState extends State<Scrollable>
+   ScrollHoldController? _hold;
+ 
+   void _handleDragDown(DragDownDetails details) {
++    _cancelSmoothScroll();
+     assert(_drag == null);
+     assert(_hold == null);
+     _hold = position.hold(_disposeHold);
+@@ -957,6 +960,69 @@ class ScrollableState extends State<Scrollable>
+     return axisDirectionIsReversed(widget.axisDirection) ? -delta : delta;
+   }
+ 
++  // SMOOTH MOUSE WHEEL SCROLL (Windows)
++
++  Ticker? _smoothScrollTicker;
++  Duration? _smoothScrollLastElapsed;
++  double _smoothScrollRemaining = 0.0;
++  double? _smoothScrollLastPixels;
++
++  void _cancelSmoothScroll() {
++    _smoothScrollRemaining = 0.0;
++    _smoothScrollLastElapsed = null;
++    _smoothScrollLastPixels = null;
++    _smoothScrollTicker?.stop();
++  }
++
++  void _onSmoothScrollTick(Duration elapsed) {
++    if (!mounted ||
++        _position == null ||
++        !position.hasPixels ||
++        !position.hasContentDimensions ||
++        _smoothScrollRemaining == 0.0) {
++      _cancelSmoothScroll();
++      return;
++    }
++
++    // Cancel if scroll position was changed externally (e.g. jumpTo, animateTo, scrollbar drag).
++    if (_smoothScrollLastPixels != null &&
++        (position.pixels - _smoothScrollLastPixels!).abs() > 1.0) {
++      _cancelSmoothScroll();
++      return;
++    }
++
++    final double dt = _smoothScrollLastElapsed == null
++        ? 1.0 / 60.0
++        : ((elapsed - _smoothScrollLastElapsed!).inMicroseconds / 1000000.0)
++            .clamp(0.001, 0.05);
++    _smoothScrollLastElapsed = elapsed;
++
++    // Frame-rate independent exponential decay (~180-220ms ease-out).
++    const double decayRate = 16.0;
++    final double factor = 1.0 - math.exp(-decayRate * dt);
++    double step = _smoothScrollRemaining * factor;
++
++    if (_smoothScrollRemaining.abs() < 0.5 || step.abs() < 0.1) {
++      step = _smoothScrollRemaining;
++      _smoothScrollRemaining = 0.0;
++    } else {
++      _smoothScrollRemaining -= step;
++    }
++
++    final double targetScrollOffset = _targetScrollOffsetForPointerScroll(step);
++    if (targetScrollOffset == position.pixels) {
++      _cancelSmoothScroll();
++      return;
++    }
++
++    position.pointerScroll(step);
++    _smoothScrollLastPixels = position.pixels;
++
++    if (_smoothScrollRemaining == 0.0) {
++      _cancelSmoothScroll();
++    }
++  }
++
+   void _receivedPointerSignal(PointerSignalEvent event) {
+     if (event is PointerScrollEvent && _position != null) {
+       if (_physics != null && !_physics!.shouldAcceptUserOffset(position)) {
+@@ -970,6 +1036,7 @@ class ScrollableState extends State<Scrollable>
+         return;
+       }
+     } else if (event is PointerScrollInertiaCancelEvent) {
++      _cancelSmoothScroll();
+       position.pointerScroll(0);
+       // Don't use the pointer signal resolver, all hit-tested scrollables should stop.
+     }
+@@ -981,7 +1048,25 @@ class ScrollableState extends State<Scrollable>
+     final double delta = _pointerSignalEventDelta(scrollEvent);
+     final double targetScrollOffset = _targetScrollOffsetForPointerScroll(delta);
+     if (delta != 0.0 && targetScrollOffset != position.pixels) {
+-      position.pointerScroll(delta);
++      final bool isSmoothActive = _smoothScrollTicker?.isActive ?? false;
++      if (scrollEvent.kind == PointerDeviceKind.mouse &&
++          (delta.abs() >= 12.0 || isSmoothActive)) {
++        if ((_smoothScrollRemaining > 0.0 && delta < 0.0) ||
++            (_smoothScrollRemaining < 0.0 && delta > 0.0)) {
++          _smoothScrollRemaining = delta;
++        } else {
++          _smoothScrollRemaining += delta;
++        }
++        _smoothScrollLastPixels = position.pixels;
++        _smoothScrollTicker ??= createTicker(_onSmoothScrollTick);
++        if (!_smoothScrollTicker!.isActive) {
++          _smoothScrollLastElapsed = null;
++          _smoothScrollTicker!.start();
++        }
++      } else {
++        _cancelSmoothScroll();
++        position.pointerScroll(delta);
++      }
+       // Tell engine this scrollable handled the event.
+       // This prevents parent page from scrolling when nested scrollables exist.
+       scrollEvent.respond(allowPlatformDefault: false);
